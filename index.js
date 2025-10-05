@@ -121,38 +121,31 @@ app.post('/documents/rebuild/:id', requireAdmin, async (req, res) => {
     }
 
     const documentId = req.params.id;
-
-    // Cek apakah dokumen ada sebelum memanggil indexer
-    const { data: doc, error } = await supabase
-      .from(TABLE)
-      .select('id')
-      .eq('id', documentId)
-      .single();
+    const { data: doc, error } = await supabase.from(TABLE).select('id').eq('id', documentId).single();
 
     if (error || !doc) {
       return res.status(404).json({ error: 'Document not found' });
     }
 
-    // Panggil endpoint /process di indexer baru yang lebih baik
-    console.log(`[rebuild] Calling new indexer for document: ${documentId}`);
+    // Panggil indexer untuk memulai proses di latar belakang
     const indexerResponse = await _fetch(`${INDEXER_URL}/process`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ document_id: documentId }),
     });
 
-    const responseBodyText = await indexerResponse.text();
-    let responseBody;
-    try {
-      responseBody = JSON.parse(responseBodyText);
-    } catch {
-      responseBody = { raw: responseBodyText };
+    // Jika indexer tidak merespons dengan baik, kirim error
+    if (!indexerResponse.ok) {
+        const errorBody = await indexerResponse.text();
+        console.error(`[rebuild] Indexer failed with status ${indexerResponse.status}:`, errorBody);
+        return res.status(502).json({ error: 'Indexer service failed to start processing.' });
     }
 
-    console.log(`[rebuild] Indexer responded with status: ${indexerResponse.status}`, responseBody);
-    
-    // Teruskan respons dari indexer langsung ke frontend
-    return res.status(indexerResponse.status).json(responseBody);
+    // Kirim respons sukses yang jelas ke frontend
+    return res.json({
+        ok: true,
+        message: `Rebuild process for document ${documentId} has been started in the background.`
+    });
 
   } catch (e) {
     console.error('[rebuild] Internal error:', e);
